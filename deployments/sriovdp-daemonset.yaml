@@ -26,6 +26,9 @@ spec:
         app: sriovdp
     spec:
       hostNetwork: true
+      # Optional: restrict scheduling to SR-IOV nodes. See docs/health_checks.md.
+      # nodeSelector:
+      #   feature.node.kubernetes.io/network-sriov.capable: "true"
       hostUsers: true
       serviceAccountName: sriov-device-plugin
       automountServiceAccountToken: false
@@ -55,6 +58,36 @@ spec:
           limits:
             cpu: 1
             memory: "200Mi"
+        startupProbe:
+          exec:
+            command:
+            - /usr/bin/sriovdp
+            - health
+            - liveness
+          initialDelaySeconds: 0
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 30
+        livenessProbe:
+          exec:
+            command:
+            - /usr/bin/sriovdp
+            - health
+            - liveness
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - /usr/bin/sriovdp
+            - health
+            - readiness
+          initialDelaySeconds: 30
+          periodSeconds: 30
+          timeoutSeconds: 2
+          failureThreshold: 3
         volumeMounts:
         - name: tmp
           mountPath: /tmp
