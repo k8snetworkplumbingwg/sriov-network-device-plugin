@@ -234,6 +234,11 @@ func (rm *resourceManager) validConfigs() bool {
 			return false
 		}
 
+		if err := conf.ValidateVFIOConfig(); err != nil {
+			glog.Errorf("invalid VFIO configuration for %s: %v", resourceName, err)
+			return false
+		}
+
 		// Check DeviceType-specific configuration
 		if !rm.deviceProviders[conf.DeviceType].ValidConfig(conf) {
 			return false
