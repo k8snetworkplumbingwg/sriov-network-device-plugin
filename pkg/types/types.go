@@ -94,6 +94,8 @@ var SupportedVdpaTypes = map[VdpaType]string{
 
 // ResourceConfig contains configuration parameters for a resource pool
 type ResourceConfig struct {
+	// VFIOMode is derived from the PCI selectors during validation.
+	VFIOMode string `json:"-"`
 	// optional resource prefix that will overwrite	global prefix specified in cli params
 	ResourcePrefix string `json:"resourcePrefix,omitempty"`
 	//nolint:lll
@@ -117,6 +119,7 @@ type AdditionalInfo map[string]string
 
 // GenericPciDeviceSelectors contains common PCI device selectors fields
 type GenericPciDeviceSelectors struct {
+	VFIOMode     string   `json:"vfioMode,omitempty"`
 	PciAddresses []string `json:"pciAddresses,omitempty"`
 }
 
@@ -185,6 +188,7 @@ type ResourceFactory interface {
 
 // ResourcePool represents a generic resource entity
 type ResourcePool interface {
+	GetConfig() *ResourceConfig
 	// extended API for internal use
 	GetResourceName() string
 	GetResourcePrefix() string
