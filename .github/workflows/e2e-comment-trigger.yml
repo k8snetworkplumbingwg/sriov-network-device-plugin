@@ -47,11 +47,11 @@ jobs:
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
-            const commentBody = context.payload.comment.body || '';
-            const isValidCommand = /(?:^|\s|\|)\/(test-all|test-sriov-operator-e2e-test)(?:\s|\||$)/m.test(commentBody);
+            const command = (context.payload.comment.body || '').trim();
+            const isValidCommand = ['/test-all', '/test-sriov-operator-e2e-test'].includes(command);
 
             if (!isValidCommand) {
-              console.log('Comment does not contain a valid slash command. Skipping dispatch.');
+              console.log('Comment must consist of a supported slash command. Skipping dispatch.');
               return;
             }
 
