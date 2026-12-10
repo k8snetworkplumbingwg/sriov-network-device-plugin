@@ -27,6 +27,7 @@ RUN make
 FROM alpine:3
 RUN apk add --no-cache hwdata-pci
 COPY --from=builder /usr/src/sriov-network-device-plugin/build/sriovdp /usr/bin/
+COPY --from=builder /usr/src/sriov-network-device-plugin/build/sriovdpchecker /usr/bin/
 COPY --from=ddp-builder /tmp/ddptool/ddptool /usr/bin/
 COPY ./images/entrypoint.sh /
 
