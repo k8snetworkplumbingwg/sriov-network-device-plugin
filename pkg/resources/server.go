@@ -31,6 +31,7 @@ import (
 
 	cdiPkg "github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/cdi"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
 type resourceServer struct {
@@ -122,6 +123,9 @@ func (rs *resourceServer) NotifyRegistrationStatus(ctx context.Context,
 	regstat *registerapi.RegistrationStatus) (*registerapi.RegistrationStatusResponse, error) {
 	if regstat.PluginRegistered {
 		glog.Infof("Plugin: %s gets registered successfully at Kubelet\n", rs.endPoint)
+		if err := rs.markRegistered(); err != nil {
+			glog.Errorf("Plugin: %s: %v", rs.endPoint, err)
+		}
 	} else {
 		glog.Infof("Plugin: %s failed to be registered at Kubelet: %v; restarting.\n", rs.endPoint, regstat.Error)
 		rs.grpcServer.Stop()
@@ -293,8 +297,21 @@ func (rs *resourceServer) Start() error {
 			glog.Fatal(err)
 			return err
 		}
+		if err := rs.markRegistered(); err != nil {
+			glog.Errorf("%s: %v", resourceName, err)
+		}
 	}
 
+	return nil
+}
+
+// markRegistered records that Kubelet registered this resource server. The record is a file next to
+// the socket because sriovdpchecker, which reports it to the readiness probe, runs as a separate process.
+func (rs *resourceServer) markRegistered() error {
+	markerPath := utils.RegistrationMarkerPath(rs.sockPath)
+	if err := os.WriteFile(markerPath, nil, 0o644); err != nil {
+		return fmt.Errorf("unable to record Kubelet registration in %s: %w", markerPath, err)
+	}
 	return nil
 }
 
@@ -359,6 +376,10 @@ func (rs *resourceServer) Watch() {
 func (rs *resourceServer) cleanUp() error {
 	errors := make([]string, 0)
 	if err := os.Remove(rs.sockPath); err != nil && !os.IsNotExist(err) {
+		errors = append(errors, err.Error())
+	}
+	// A new server instance has to be registered again, so drop the previous registration record.
+	if err := os.Remove(utils.RegistrationMarkerPath(rs.sockPath)); err != nil && !os.IsNotExist(err) {
 		errors = append(errors, err.Error())
 	}
 	if err := rs.resourcePool.CleanDeviceInfoFile(rs.resourceNamePrefix); err != nil {

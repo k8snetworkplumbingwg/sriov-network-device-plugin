@@ -266,6 +266,94 @@ var _ = Describe("Server", func() {
 		})
 	})
 
+	Describe("recording the Kubelet registration", func() {
+		var (
+			fs         *utils.FakeFilesystem
+			rp         *mocks.ResourcePool
+			markerPath string
+			cleanFS    func()
+		)
+		BeforeEach(func() {
+			fs = &utils.FakeFilesystem{}
+			cleanFS = fs.Use()
+			// Use faked dir as socket dir
+			types.SockDir = fs.RootDir
+			types.DeprecatedSockDir = fs.RootDir
+			markerPath = filepath.Join(fs.RootDir, "fake_fake.com.fake.registered")
+
+			rp = &mocks.ResourcePool{}
+			rp.On("GetResourceName").Return("fake.com").
+				On("GetDevices").Return(map[string]*pluginapi.Device{}).
+				On("Probe").Return(false).
+				On("StoreDeviceInfoFile", "fake").Return(nil).
+				On("CleanDeviceInfoFile", "fake").Return(nil)
+		})
+		AfterEach(func() {
+			cleanFS()
+		})
+		Context("with plugin watcher enabled", func() {
+			var (
+				rs      *resourceServer
+				kubelet *fakeRegistrationServer
+			)
+			BeforeEach(func() {
+				srv, err := NewResourceServer("fake", "fake", true, false, rp)
+				Expect(err).NotTo(HaveOccurred())
+				rs = srv.(*resourceServer)
+				Expect(rs.Start()).To(Succeed())
+				kubelet = createFakeRegistrationServer(fs.RootDir, "fake_fake.com.fake", false, true)
+			})
+			AfterEach(func() {
+				// Stop() already released the gRPC server.
+				if rs.grpcServer != nil {
+					rs.grpcServer.Stop()
+				}
+			})
+			It("should not be recorded before Kubelet registers the plugin", func() {
+				Expect(markerPath).NotTo(BeAnExistingFile())
+			})
+			It("should be recorded once Kubelet reports a successful registration", func() {
+				Expect(kubelet.registerPlugin()).To(Succeed())
+				Expect(markerPath).To(BeARegularFile())
+			})
+			It("should not be recorded when Kubelet reports a failed registration", func() {
+				client, conn, err := kubelet.dial()
+				Expect(err).NotTo(HaveOccurred())
+				defer conn.Close()
+				Expect(kubelet.notifyPlugin(client, false, "registration failed")).To(HaveOccurred())
+				Expect(markerPath).NotTo(BeAnExistingFile())
+			})
+			It("should be removed when the server is stopped", func() {
+				Expect(kubelet.registerPlugin()).To(Succeed())
+				Expect(markerPath).To(BeARegularFile())
+				Expect(rs.Stop()).To(Succeed())
+				Expect(markerPath).NotTo(BeAnExistingFile())
+			})
+			It("should be removed when the server is restarted", func() {
+				Expect(kubelet.registerPlugin()).To(Succeed())
+				Expect(markerPath).To(BeARegularFile())
+				Expect(rs.restart()).To(Succeed())
+				Expect(markerPath).NotTo(BeAnExistingFile())
+			})
+		})
+		Context("with plugin watcher disabled", func() {
+			It("should be recorded once the plugin registered with Kubelet", func() {
+				_ = os.MkdirAll(pluginapi.DevicePluginPath, 0755)
+				kubelet := createFakeRegistrationServer(fs.RootDir, "fake_fake.com.fake", false, false)
+				kubelet.start()
+				defer kubelet.stop()
+
+				srv, err := NewResourceServer("fake", "fake", false, false, rp)
+				Expect(err).NotTo(HaveOccurred())
+				rs := srv.(*resourceServer)
+				Expect(rs.Start()).To(Succeed())
+				defer rs.grpcServer.Stop()
+
+				Expect(markerPath).To(BeARegularFile())
+			})
+		})
+	})
+
 	DescribeTable("allocating",
 		func(req *pluginapi.AllocateRequest, expectedRespLength int, shouldFail bool) {
 			rp := mocks.ResourcePool{}

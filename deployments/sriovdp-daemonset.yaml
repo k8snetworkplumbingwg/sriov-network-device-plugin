@@ -55,6 +55,15 @@ spec:
           limits:
             cpu: 1
             memory: "200Mi"
+        readinessProbe:
+          exec:
+            command:
+            - /usr/bin/sriovdpchecker
+            - -require-registration
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          successThreshold: 1
+          timeoutSeconds: 5
         volumeMounts:
         - name: tmp
           mountPath: /tmp
