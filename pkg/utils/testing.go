@@ -63,10 +63,14 @@ func (fs *FakeFilesystem) Use() func() {
 		}
 	}
 
+	oldPCI, oldAux, oldIommu, oldDev := sysBusPci, sysBusAux, sysClassIommu, hostDevDir
 	sysBusPci = path.Join(fs.RootDir, "/sys/bus/pci/devices")
+	sysClassIommu = path.Join(fs.RootDir, "/sys/class/misc/iommu")
+	hostDevDir = path.Join(fs.RootDir, "dev")
 	sysBusAux = path.Join(fs.RootDir, "/sys/bus/auxiliary/devices")
 
 	return func() {
+		sysBusPci, sysBusAux, sysClassIommu, hostDevDir = oldPCI, oldAux, oldIommu, oldDev
 		// remove temporary fake fs
 		err := os.RemoveAll(fs.RootDir)
 		if err != nil {
