@@ -576,3 +576,19 @@ func GetPKey(pciAddr string) (string, error) {
 
 	return pKey, nil
 }
+
+// registrationMarkerSuffix is appended to a resource server socket path to name its registration marker.
+const registrationMarkerSuffix = ".registered"
+
+// RegistrationMarkerPath returns the path of the file that records that Kubelet registered the
+// resource server listening on sockPath. The resource server writes it, and sriovdpchecker
+// (a separate process) reads it.
+func RegistrationMarkerPath(sockPath string) string {
+	return sockPath + registrationMarkerSuffix
+}
+
+// ValidResourcePrefix returns true if it contains permitted characters otherwise false
+func ValidResourcePrefix(prefix string) bool {
+	var validString = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	return validString.MatchString(prefix)
+}
