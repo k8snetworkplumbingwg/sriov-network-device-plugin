@@ -16,6 +16,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -35,12 +36,32 @@ func flagInit(cp *cliParams) {
 		"resource name prefix used for K8s extended resource")
 	flag.BoolVar(&cp.useCdi, "use-cdi", false,
 		"Use Container Device Interface to expose devices in containers")
+	flag.BoolVar(&cp.enableReadyFile, "enable-ready-file", true,
+		"write readiness marker file when resource servers are ready")
+	flag.BoolVar(&cp.checkReady, "check-ready", false,
+		"check readiness marker file and exit 0 if ready")
 }
 
 func main() {
 	cp := &cliParams{}
 	flagInit(cp)
 	flag.Parse()
+
+	if cp.checkReady {
+		if _, err := os.Stat(readyFilePath); err != nil {
+			fmt.Fprintf(os.Stderr, "not ready: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	if cp.enableReadyFile {
+		if err := os.Remove(readyFilePath); err != nil && !os.IsNotExist(err) {
+			glog.Errorf("failed to remove stale ready file %s: %v", readyFilePath, err)
+			return
+		}
+	}
+
 	rm := newResourceManager(cp)
 
 	glog.Infof("resource manager reading configs")
@@ -75,6 +96,10 @@ func main() {
 	if err := rm.startAllServers(); err != nil {
 		glog.Errorf("error starting resource servers %v\n", err)
 		return
+	}
+	if rm.readinessTracker != nil {
+		rm.readinessTracker.Sync()
+		defer rm.readinessTracker.Cleanup()
 	}
 	glog.Infof("All servers started.")
 	glog.Infof("Listening for term signals")

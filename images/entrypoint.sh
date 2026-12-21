@@ -9,6 +9,7 @@ RESOURCE_PREFIX=""
 CONFIG_FILE=""
 CLI_PARAMS=""
 USE_CDI=false
+ENABLE_READY_FILE=""
 
 usage()
 {
@@ -21,6 +22,7 @@ usage()
     /bin/echo -e "\t--resource-prefix=$RESOURCE_PREFIX"
     /bin/echo -e "\t--config-file=$CONFIG_FILE"
     /bin/echo -e "\t--use-cdi"
+    /bin/echo -e "\t--enable-ready-file=$ENABLE_READY_FILE"
 }
 
 while [ "$1" != "" ]; do
@@ -45,6 +47,9 @@ while [ "$1" != "" ]; do
             ;;
         --use-cdi)
             USE_CDI=true
+            ;;
+        --enable-ready-file)
+            ENABLE_READY_FILE=${VALUE:-true}
             ;;
         *)
             echo "ERROR: unknown parameter \"$PARAM\""
@@ -74,6 +79,10 @@ fi
 
 if [ "$USE_CDI" = true ]; then
     CLI_PARAMS="$CLI_PARAMS --use-cdi"
+fi
+
+if [ "$ENABLE_READY_FILE" != "" ]; then
+    CLI_PARAMS="$CLI_PARAMS --enable-ready-file=$ENABLE_READY_FILE"
 fi
 set -f
 # shellcheck disable=SC2086

@@ -58,10 +58,9 @@ spec:
         readinessProbe:
           exec:
             command:
-            - /usr/bin/sriovdpchecker
-            - -require-registration
-          initialDelaySeconds: 10
-          periodSeconds: 10
+            - /usr/bin/sriovdp
+            - -check-ready
+          periodSeconds: 5
           successThreshold: 1
           timeoutSeconds: 5
         volumeMounts:

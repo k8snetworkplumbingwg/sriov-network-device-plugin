@@ -31,7 +31,6 @@ import (
 
 	cdiPkg "github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/cdi"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
-	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
 type resourceServer struct {
@@ -49,6 +48,7 @@ type resourceServer struct {
 	checkIntervals     int // health check intervals in seconds
 	useCdi             bool
 	cdi                cdiPkg.CDI
+	readyCallback      func(bool)
 }
 
 const (
@@ -123,9 +123,6 @@ func (rs *resourceServer) NotifyRegistrationStatus(ctx context.Context,
 	regstat *registerapi.RegistrationStatus) (*registerapi.RegistrationStatusResponse, error) {
 	if regstat.PluginRegistered {
 		glog.Infof("Plugin: %s gets registered successfully at Kubelet\n", rs.endPoint)
-		if err := rs.markRegistered(); err != nil {
-			glog.Errorf("Plugin: %s: %v", rs.endPoint, err)
-		}
 	} else {
 		glog.Infof("Plugin: %s failed to be registered at Kubelet: %v; restarting.\n", rs.endPoint, regstat.Error)
 		rs.grpcServer.Stop()
@@ -170,6 +167,12 @@ func (rs *resourceServer) Allocate(ctx context.Context, rqt *pluginapi.AllocateR
 	return resp, nil
 }
 
+// SetReadyCallback registers a callback invoked with true after ListAndWatch
+// sends the initial device list to Kubelet, and with false when ListAndWatch exits.
+func (rs *resourceServer) SetReadyCallback(cb func(bool)) {
+	rs.readyCallback = cb
+}
+
 func (rs *resourceServer) ListAndWatch(empty *pluginapi.Empty, stream pluginapi.DevicePlugin_ListAndWatchServer) error {
 	methodID := fmt.Sprintf("ListAndWatch(%s)", rs.resourcePool.GetResourceName()) // for logging purpose
 	glog.Infof("%s invoked", methodID)
@@ -191,10 +194,22 @@ func (rs *resourceServer) ListAndWatch(empty *pluginapi.Empty, stream pluginapi.
 		glog.Errorf("%s: error: cannot update device states: %v\n", methodID, err)
 		return err
 	}
+	if rs.readyCallback != nil {
+		rs.readyCallback(true)
+		defer rs.readyCallback(false)
+	}
+
+	var streamDone <-chan struct{}
+	if ctx := stream.Context(); ctx != nil {
+		streamDone = ctx.Done()
+	}
 
 	// listen for events: if updateSignal send new list of devices
 	for {
 		select {
+		case <-streamDone:
+			glog.Infof("%s: stream context done: %v", methodID, stream.Context().Err())
+			return stream.Context().Err()
 		case <-rs.termSignal:
 			// Terminate signal received; return from mehtod call
 			glog.Infof("%s: terminate signal received", methodID)
@@ -297,21 +312,8 @@ func (rs *resourceServer) Start() error {
 			glog.Fatal(err)
 			return err
 		}
-		if err := rs.markRegistered(); err != nil {
-			glog.Errorf("%s: %v", resourceName, err)
-		}
 	}
 
-	return nil
-}
-
-// markRegistered records that Kubelet registered this resource server. The record is a file next to
-// the socket because sriovdpchecker, which reports it to the readiness probe, runs as a separate process.
-func (rs *resourceServer) markRegistered() error {
-	markerPath := utils.RegistrationMarkerPath(rs.sockPath)
-	if err := os.WriteFile(markerPath, nil, 0o644); err != nil {
-		return fmt.Errorf("unable to record Kubelet registration in %s: %w", markerPath, err)
-	}
 	return nil
 }
 
@@ -376,10 +378,6 @@ func (rs *resourceServer) Watch() {
 func (rs *resourceServer) cleanUp() error {
 	errors := make([]string, 0)
 	if err := os.Remove(rs.sockPath); err != nil && !os.IsNotExist(err) {
-		errors = append(errors, err.Error())
-	}
-	// A new server instance has to be registered again, so drop the previous registration record.
-	if err := os.Remove(utils.RegistrationMarkerPath(rs.sockPath)); err != nil && !os.IsNotExist(err) {
 		errors = append(errors, err.Error())
 	}
 	if err := rs.resourcePool.CleanDeviceInfoFile(rs.resourceNamePrefix); err != nil {
