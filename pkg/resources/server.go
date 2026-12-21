@@ -48,6 +48,7 @@ type resourceServer struct {
 	checkIntervals     int // health check intervals in seconds
 	useCdi             bool
 	cdi                cdiPkg.CDI
+	readyCallback      func(bool)
 }
 
 const (
@@ -166,6 +167,12 @@ func (rs *resourceServer) Allocate(ctx context.Context, rqt *pluginapi.AllocateR
 	return resp, nil
 }
 
+// SetReadyCallback registers a callback invoked with true after ListAndWatch
+// sends the initial device list to Kubelet, and with false when ListAndWatch exits.
+func (rs *resourceServer) SetReadyCallback(cb func(bool)) {
+	rs.readyCallback = cb
+}
+
 func (rs *resourceServer) ListAndWatch(empty *pluginapi.Empty, stream pluginapi.DevicePlugin_ListAndWatchServer) error {
 	methodID := fmt.Sprintf("ListAndWatch(%s)", rs.resourcePool.GetResourceName()) // for logging purpose
 	glog.Infof("%s invoked", methodID)
@@ -187,10 +194,22 @@ func (rs *resourceServer) ListAndWatch(empty *pluginapi.Empty, stream pluginapi.
 		glog.Errorf("%s: error: cannot update device states: %v\n", methodID, err)
 		return err
 	}
+	if rs.readyCallback != nil {
+		rs.readyCallback(true)
+		defer rs.readyCallback(false)
+	}
+
+	var streamDone <-chan struct{}
+	if ctx := stream.Context(); ctx != nil {
+		streamDone = ctx.Done()
+	}
 
 	// listen for events: if updateSignal send new list of devices
 	for {
 		select {
+		case <-streamDone:
+			glog.Infof("%s: stream context done: %v", methodID, stream.Context().Err())
+			return stream.Context().Err()
 		case <-rs.termSignal:
 			// Terminate signal received; return from mehtod call
 			glog.Infof("%s: terminate signal received", methodID)
