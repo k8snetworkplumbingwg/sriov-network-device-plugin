@@ -30,7 +30,7 @@ func nativeVFIOFixture() *utils.FakeFilesystem {
 	Expect(unix.Stat("/dev/null", &st)).To(Succeed())
 	number := []byte(fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev)))
 	fs := &utils.FakeFilesystem{
-		Dirs: []string{"sys/bus/pci/devices/0000:af:02.0/vfio-dev/vfio2", "sys/kernel/iommu_groups/172", "dev/vfio/devices", "sys/class/misc/iommu"},
+		Dirs: []string{"sys/bus/pci/devices/0000:af:02.0/vfio-dev/vfio2", "sys/kernel/iommu_groups/172", "host/dev/vfio/devices", "sys/class/misc/iommu"},
 		Files: map[string][]byte{
 			"sys/bus/pci/devices/0000:af:02.0/vfio-dev/vfio2/dev": number,
 			"sys/class/misc/iommu/dev":                            number,
@@ -38,8 +38,8 @@ func nativeVFIOFixture() *utils.FakeFilesystem {
 		Symlinks: map[string]string{
 			"sys/bus/pci/devices/0000:af:02.0/driver":      "/sys/bus/pci/drivers/vfio-pci",
 			"sys/bus/pci/devices/0000:af:02.0/iommu_group": "../../../../kernel/iommu_groups/172",
-			"dev/vfio/devices/vfio2":                       "/dev/null",
-			"dev/iommu":                                    "/dev/null",
+			"host/dev/vfio/devices/vfio2":                  "/dev/null",
+			"host/dev/iommu":                               "/dev/null",
 		},
 	}
 	DeferCleanup(fs.Use())
@@ -114,16 +114,37 @@ var _ = Describe("Native VFIO provider", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(specs).To(BeEmpty())
 		},
-		Entry("missing cdev", "dev/vfio/devices/vfio2", ""),
-		Entry("missing control node", "dev/iommu", ""),
-		Entry("wrong control device number", "dev/iommu", "/dev/zero"),
+		Entry("missing cdev", "host/dev/vfio/devices/vfio2", ""),
+		Entry("missing control node", "host/dev/iommu", ""),
+		Entry("wrong control device number", "host/dev/iommu", "/dev/zero"),
 		Entry("missing control identity", "sys/class/misc/iommu/dev", ""),
 	)
+
+	It("diagnoses a missing inspection mount and recovers when it becomes available", func() {
+		host := filepath.Join(fs.RootDir, "host/dev")
+		local := filepath.Join(fs.RootDir, "dev")
+		Expect(os.Rename(host, local)).To(Succeed())
+		Expect(utils.CheckVFIOInspectionPaths()).To(MatchError(ContainSubstring("host/dev/vfio/devices")))
+		_, err := provider.GetDeviceSpecs()
+		Expect(err).To(HaveOccurred())
+		Expect(provider.GetEnvVal()).NotTo(HaveKey("cdev-mount"))
+
+		Expect(os.Rename(local, host)).To(Succeed())
+		Expect(utils.CheckVFIOInspectionPaths()).To(Succeed())
+		_, err = provider.GetDeviceSpecs()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(provider.GetEnvVal()["cdev-mount"]).To(Equal("/dev/vfio/devices/vfio2"))
+	})
+
+	It("identifies an inaccessible IOMMU control node in the inspection mount", func() {
+		Expect(os.Remove(filepath.Join(fs.RootDir, "host/dev/iommu"))).To(Succeed())
+		Expect(utils.CheckVFIOInspectionPaths()).To(MatchError(ContainSubstring("host/dev/iommu")))
+	})
 
 	It("requires rediscovery after cdev renumbering", func() {
 		_, err := provider.GetDeviceSpecs()
 		Expect(err).NotTo(HaveOccurred())
-		for _, base := range []string{"sys/bus/pci/devices/0000:af:02.0/vfio-dev", "dev/vfio/devices"} {
+		for _, base := range []string{"sys/bus/pci/devices/0000:af:02.0/vfio-dev", "host/dev/vfio/devices"} {
 			Expect(os.Rename(filepath.Join(fs.RootDir, base, "vfio2"), filepath.Join(fs.RootDir, base, "vfio3"))).To(Succeed())
 		}
 		specs, err := provider.GetDeviceSpecs()

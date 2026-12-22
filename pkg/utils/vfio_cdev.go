@@ -83,6 +83,19 @@ func validateDeviceNumber(node, expected string) error {
 	return nil
 }
 
+// CheckVFIOInspectionPaths diagnoses missing host mounts before probing individual devices.
+func CheckVFIOInspectionPaths() error {
+	dir := filepath.Join(hostDevDir, "vfio", "devices")
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect VFIO cdev directory: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return ValidateIOMMUDevice()
+}
+
 // ValidateIOMMUDevice validates the control node against the host sysfs identity.
 func ValidateIOMMUDevice() error {
 	expected, err := os.ReadFile(filepath.Join(sysClassIommu, "dev"))

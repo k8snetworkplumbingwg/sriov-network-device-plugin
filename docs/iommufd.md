@@ -40,8 +40,8 @@ Use separate resource names for legacy and native allocations.
 | --- | --- | --- |
 | `vfioMode` | `legacy` | Accepts `legacy` or `iommufd`. An omitted or empty value keeps legacy behavior. |
 
-Example for a VMM that runs inside the allocated container and opens its own
-IOMMUFD:
+This example configures a network pool for a VMM that opens its own IOMMUFD
+inside the allocated container.
 
 ```json
 {
@@ -61,10 +61,13 @@ IOMMUFD:
 }
 ```
 
-Replace the PCI addresses with the functions reserved for this pool. Native mode
-supports PCI network and accelerator pools. Each selector must specify only the
-`vfio-pci` driver. Host RDMA, vDPA, auxiliary devices, and no-IOMMU devices are
-not supported in this mode.
+Replace the PCI addresses with the functions reserved for this pool. The example
+uses the default `netDevice` type. For an accelerator pool, also set
+`"deviceType": "accelerator"` next to `resourceName`. The plugin filters devices
+by PCI class before it applies the selectors.
+
+Each native selector must specify only the `vfio-pci` driver. Native mode
+does not support host RDMA, vDPA, auxiliary devices, or no-IOMMU devices.
 
 Native allocations always expose the selected cdev and `/dev/iommu`. A runtime
 can open its own IOMMUFD or receive one from a management process. Exposing the
@@ -77,51 +80,67 @@ An existing legacy deployment can keep its configuration unchanged.
 
 ## Access to host device nodes
 
-Native mode checks device-node identity before allocation. Mount host `/dev` at
-`/dev` in the **device-plugin container** so it can inspect the host nodes:
+Legacy-only deployments can use the default DaemonSet unchanged. For native
+pools, mount host `/dev` read-only at `/host/dev` in the **device-plugin
+container**. This leaves the container's own `/dev` in place. The plugin can
+inspect the host device tree, so limit this mount to deployments that need it.
+
+Use the [native VFIO patch](../deployments/iommufd/host-dev-patch.yaml) with the
+[standard DaemonSet](../deployments/sriovdp-daemonset.yaml) or the
+[CDI DaemonSet](../deployments/cdi/sriovdp-daemonset.yaml). For example, in a
+copy of the repository, save this as `kustomization.yaml` at the repository root
+and run `kubectl kustomize .` to inspect the result.
 
 ```yaml
-# Add to the device-plugin container. Retain its existing mounts.
-volumeMounts:
-  - name: host-dev
-    mountPath: /dev
-    readOnly: true
-# Add to the pod's volumes.
-volumes:
-  - name: host-dev
-    hostPath:
-      path: /dev
-      type: Directory
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployments/sriovdp-daemonset.yaml
+patches:
+  - path: deployments/iommufd/host-dev-patch.yaml
 ```
 
-This is an inspection mount for the plugin. It does not expose all host devices
-to the workload. Allocation supplies only the nodes required by the selected
-mode to the requesting workload container. Allocation does not give the plugin
-itself access to host nodes.
+For CDI, use `deployments/cdi/sriovdp-daemonset.yaml` as the resource.
+The patch adds the inspection mount only. Set `vfioMode` in the PCI selectors
+to select the allocation interface.
 
-Keep the existing host sysfs access. The plugin uses
-`/sys/bus/pci/devices/<BDF>/vfio-dev` and `/sys/class/misc/iommu/dev` to check
-device numbers. No new mount is required for pools that use the default legacy
-mode.
+Keep the existing host `/sys` mount. The plugin checks device numbers against
+`/sys/bus/pci/devices/<BDF>/vfio-dev` and `/sys/class/misc/iommu/dev`. If startup
+logs report an inspection failure, check that the plugin can see
+`/host/dev/vfio/devices` and `/host/dev/iommu` and verify host kernel support.
+The plugin continues to probe the devices so that they can recover.
+
+Allocation, CDI entries and metadata use the canonical paths under `/dev`.
+A native allocation gives the workload access to the selected cdev and
+`/dev/iommu`. It does not mount the host device tree into the workload.
 
 ## Allocation and failure behavior
 
-The plugin checks that the selected PCI function is still bound to `vfio-pci`.
-It resolves exactly one cdev from that function's sysfs entry. It checks that
-the device node is a character device and that its major and minor numbers match
-sysfs. It also checks the IOMMU control node. The IOMMU group name is optional.
+For **all pools, including legacy pools**, `Allocate` fails the entire request
+if the pool does not contain a requested ID or a provider returns a device
+specification error. Previously, specification generation could skip an
+unknown ID. Valid legacy allocations are unchanged.
+
+For **native pools**, the plugin checks that the selected PCI function is still
+bound to `vfio-pci`. It resolves exactly one cdev from that function's sysfs
+entry. It checks that the node is a character device and that its major and
+minor numbers match sysfs. It also checks the IOMMU control node.
+
+The IOMMU group name is optional.
 If the name is present, the plugin rejects `vfio-noiommu`. A read error other
 than a missing name fails validation.
 
 A missing, ambiguous, or mismatched native node makes the device unhealthy.
-Periodic health checks can restore its health after the node is repaired at the
-same path. If rebinding changes the resolved cdev path, the device stays unhealthy.
+A later health check can restore the device to healthy if the expected identity
+returns at the same path. If a driver rebind changes the cdev from `vfio2` to
+`vfio7`, the plugin keeps the device unhealthy while that new mapping persists.
 Drain affected workloads and restart the plugin to discover the new mapping.
-This rule keeps metadata and injected nodes consistent during an allocation.
-Allocation checks the nodes again and returns an error on failure. It returns no
-partial response and never falls back to the legacy interface. The checks do not
-open a device or take DMA ownership. They cannot prove that a later runtime bind
-will succeed, or prevent a device change after allocation.
+
+The initial probe and allocation validate the cdev path. Metadata reads use
+the validated path so that the metadata and injected nodes agree. Allocation
+never falls back to the legacy interface. The checks do not open a device or
+take DMA ownership. They cannot guarantee that a later runtime bind will
+succeed or prevent a device change after allocation.
 
 For multiple native devices, direct allocation includes `/dev/iommu` once.
 The `PCIDEVICE_*_INFO` VFIO section contains `mode: iommufd`,

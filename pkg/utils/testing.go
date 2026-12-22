@@ -66,7 +66,7 @@ func (fs *FakeFilesystem) Use() func() {
 	oldPCI, oldAux, oldIommu, oldDev := sysBusPci, sysBusAux, sysClassIommu, hostDevDir
 	sysBusPci = path.Join(fs.RootDir, "/sys/bus/pci/devices")
 	sysClassIommu = path.Join(fs.RootDir, "/sys/class/misc/iommu")
-	hostDevDir = path.Join(fs.RootDir, "dev")
+	hostDevDir = path.Join(fs.RootDir, "host/dev")
 	sysBusAux = path.Join(fs.RootDir, "/sys/bus/auxiliary/devices")
 
 	return func() {

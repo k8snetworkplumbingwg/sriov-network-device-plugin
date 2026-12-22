@@ -29,7 +29,7 @@ import (
 var (
 	sysBusPci     = "/sys/bus/pci/devices"
 	sysClassIommu = "/sys/class/misc/iommu"
-	hostDevDir    = "/dev"
+	hostDevDir    = "/host/dev"
 	// golangci-lint doesn't see it is used in the testing.go
 	//nolint: unused
 	sysBusAux = "/sys/bus/auxiliary/devices"
