@@ -52,7 +52,7 @@ var _ = Describe("Factory", func() {
 	DescribeTable("getting info provider",
 		func(name string, expected reflect.Type) {
 			f := factory.NewResourceFactory("fake", "fake", true, false)
-			p := f.GetDefaultInfoProvider("fakePCIAddr", name)
+			p := f.GetDefaultInfoProvider("fakePCIAddr", name, &types.ResourceConfig{})
 			Expect(p).To(HaveLen(2)) // for all the providers except netdevice we expect 2 info providers
 			Expect(reflect.TypeOf(p[1])).To(Equal(expected))
 
@@ -64,7 +64,7 @@ var _ = Describe("Factory", func() {
 
 	Describe("getting info provider for generic netdevice", func() {
 		f := factory.NewResourceFactory("fake", "fake", true, false)
-		p := f.GetDefaultInfoProvider("fakePCIAddr", "netdevice")
+		p := f.GetDefaultInfoProvider("fakePCIAddr", "netdevice", &types.ResourceConfig{})
 		Expect(p).To(HaveLen(1)) // for all the providers except netdevice we expect 2 info providers
 		Expect(reflect.TypeOf(p[0])).To(Equal(reflect.TypeOf(infoprovider.NewGenericInfoProvider("fakePCIAddr"))))
 	})

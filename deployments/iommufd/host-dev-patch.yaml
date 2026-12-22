@@ -1,0 +1,21 @@
+# Strategic merge patch for the standard or CDI device-plugin DaemonSet.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-sriov-device-plugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: kube-sriovdp
+          volumeMounts:
+            - name: host-dev
+              mountPath: /host/dev
+              readOnly: true
+              recursiveReadOnly: IfPossible
+      volumes:
+        - name: host-dev
+          hostPath:
+            path: /dev
+            type: Directory

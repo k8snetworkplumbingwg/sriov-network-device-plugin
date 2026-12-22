@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -274,7 +275,9 @@ var _ = Describe("Server", func() {
 				On("GetDeviceFiles").
 				Return(map[string]string{"00:00.01": "/dev/fake"}).
 				On("GetDeviceSpecs", []string{"00:00.01"}).
-				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}).
+				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}, nil).
+				On("GetDeviceSpecs", []string{"00:00.02"}).
+				Return(nil, errors.New("unknown device")).
 				On("GetEnvs", "fake.com", []string{"00:00.01"}).
 				Return(map[string]string{"PCIDEVICE_FAKE_COM_FAKE_INFO": "{\"00:00.01\":{\"netdevice\":{\"pci\":\"00:00.01\"}}}"}, nil).
 				On("GetMounts", []string{"00:00.01"}).
@@ -301,7 +304,7 @@ var _ = Describe("Server", func() {
 			1,
 			false,
 		),
-		PEntry("allocating deviceID that does not exist",
+		Entry("allocating deviceID that does not exist",
 			&pluginapi.AllocateRequest{
 				ContainerRequests: []*pluginapi.ContainerAllocateRequest{{DevicesIds: []string{"00:00.02"}}},
 			},
@@ -328,7 +331,9 @@ var _ = Describe("Server", func() {
 		}
 		for _, pool := range pools {
 			rp := mocks.NewResourcePool(GinkgoT())
+			rp.On("GetConfig").Return(&types.ResourceConfig{})
 			ids := pool.ids
+			rp.On("GetDeviceSpecs", ids).Return([]*pluginapi.DeviceSpec{}, nil)
 			rp.On("GetResourceName").Return(pool.name)
 			rp.On("GetCDIName").Return("net-pci")
 			rp.On("GetEnvs", pool.prefix, ids).Return(map[string]string{}, nil)
@@ -356,7 +361,9 @@ var _ = Describe("Server", func() {
 				On("GetDeviceFiles").
 				Return(map[string]string{"00:00.01": "/dev/fake"}).
 				On("GetDeviceSpecs", []string{"00:00.01"}).
-				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}).
+				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}, nil).
+				On("GetDeviceSpecs", []string{"00:00.02"}).
+				Return(nil, errors.New("unknown device")).
 				On("GetEnvs", "fake.com", []string{"00:00.01"}).
 				Return(map[string]string{"PCIDEVICE_FAKE_COM_FAKE_INFO": "{\"00:00.01\":{\"netdevice\":{\"pci\":\"00:00.01\"}}}"}, nil).
 				On("GetMounts", []string{"00:00.01"}).
@@ -366,6 +373,7 @@ var _ = Describe("Server", func() {
 				On("StoreDeviceInfoFile", "fake.com", []string{"00:00.01"}).
 				Return(nil)
 
+			rp.On("GetConfig").Return(&types.ResourceConfig{})
 			rs := mustNewResourceServer("fake.com", "fake", true, true, &rp).(*resourceServer)
 
 			cdi := &CDImocks.CDI{}
@@ -391,7 +399,7 @@ var _ = Describe("Server", func() {
 			1,
 			false,
 		),
-		PEntry("allocating deviceID that does not exist",
+		Entry("allocating deviceID that does not exist",
 			&pluginapi.AllocateRequest{
 				ContainerRequests: []*pluginapi.ContainerAllocateRequest{{DevicesIds: []string{"00:00.02"}}},
 			},
@@ -516,6 +524,7 @@ var _ = Describe("Server", func() {
 					On("GetDevices").Return(map[string]*pluginapi.Device{"00:00.01": {ID: "00:00.01", Health: "Healthy"}}).Twice().
 					On("GetResourcePrefix").Return("fake.com").Twice()
 
+				rp.On("GetConfig").Return(&types.ResourceConfig{})
 				rs := mustNewResourceServer("fake.com", "fake", true, true, &rp).(*resourceServer)
 				rs.sockPath = fs.RootDir
 

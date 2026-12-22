@@ -44,9 +44,9 @@ func NewHostDeviceImpl(dev *ghw.PCIDevice, deviceID string, rFactory types.Resou
 		return nil, err
 	}
 
-	// Use the default Information Provided if not
+	// Preserve providers supplied by the device constructor.
 	if len(infoProviders) == 0 {
-		infoProviders = rFactory.GetDefaultInfoProvider(deviceID, driverName)
+		infoProviders = rFactory.GetDefaultInfoProvider(deviceID, driverName, rc)
 		if rc.AdditionalInfo != nil {
 			infoProviders = append(infoProviders, infoprovider.NewExtraInfoProvider(dev.Address, rc.AdditionalInfo))
 		}

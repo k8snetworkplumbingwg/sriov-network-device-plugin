@@ -143,6 +143,12 @@ func (rm *resourceManager) initServers() error {
 			glog.Infof("no devices in device pool, skipping creating resource server for %s", rc.ResourceName)
 			continue
 		}
+		if rc.VFIOMode == types.VFIOModeIOMMUFD {
+			if err := utils.CheckVFIOInspectionPaths(); err != nil {
+				glog.Warningf("Native VFIO resource %s: %v. Check the host /dev mount at /host/dev and kernel VFIO cdev and IOMMUFD support",
+					rc.ResourceName, err)
+			}
+		}
 		rPool, err := rm.rFactory.GetResourcePool(rc, filteredDevices)
 		if err != nil {
 			glog.Errorf("initServers(): error creating ResourcePool with config %+v: %q", rc, err)
@@ -231,6 +237,11 @@ func (rm *resourceManager) validConfigs() bool {
 		// Check if the DeviceType is valid
 		if _, ok := types.SupportedDevices[conf.DeviceType]; !ok {
 			glog.Errorf("unsupported deviceType:  \"%s\" already exists", conf.DeviceType)
+			return false
+		}
+
+		if err := conf.ValidateVFIOConfig(); err != nil {
+			glog.Errorf("invalid VFIO configuration for %s: %v", resourceName, err)
 			return false
 		}
 

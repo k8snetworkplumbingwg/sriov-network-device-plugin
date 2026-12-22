@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/golang/glog"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
@@ -31,18 +32,23 @@ const (
 
 // ResourcePoolImpl implements stub ResourcePool interface
 type ResourcePoolImpl struct {
-	config     *types.ResourceConfig
-	devicePool map[string]types.HostDevice
+	config       *types.ResourceConfig
+	devicePool   map[string]types.HostDevice
+	probeMu      sync.Mutex // Serialize probes without blocking health readers.
+	healthMu     sync.RWMutex
+	nativeHealth map[string]string
 }
 
 var _ types.ResourcePool = &ResourcePoolImpl{}
 
-// NewResourcePool returns an instance of resourcePool
+// NewResourcePool initializes device health. A usable pool requires a non-nil configuration.
 func NewResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice) *ResourcePoolImpl {
-	return &ResourcePoolImpl{
+	rp := &ResourcePoolImpl{
 		config:     rc,
 		devicePool: devicePool,
 	}
+	rp.Probe()
+	return rp
 }
 
 // GetConfig returns ResourceConfig for this resourcePool
@@ -68,36 +74,75 @@ func (rp *ResourcePoolImpl) GetResourcePrefix() string {
 
 // GetDevices returns a map of Kubelet API devices
 func (rp *ResourcePoolImpl) GetDevices() map[string]*pluginapi.Device {
+	rp.healthMu.RLock()
+	health := rp.nativeHealth
+	rp.healthMu.RUnlock()
 	devices := make(map[string]*pluginapi.Device)
 	for id, dev := range rp.devicePool {
-		devices[id] = dev.GetAPIDevice()
+		snapshot := *dev.GetAPIDevice()
+		if state, ok := health[id]; ok {
+			snapshot.Health = state
+		}
+		devices[id] = &snapshot
 	}
 	return devices
 }
 
-// Probe - does device healthcheck. Not implemented
+// Probe checks native VFIO access without opening devices or acquiring DMA ownership.
 func (rp *ResourcePoolImpl) Probe() bool {
-	// TO-DO: Implement this
-	return false
-}
+	if rp.config == nil || rp.config.VFIOMode != types.VFIOModeIOMMUFD {
+		return false
+	}
+	rp.probeMu.Lock()
+	defer rp.probeMu.Unlock()
 
-// GetDeviceSpecs returns list of plugin API device specs for a list of device IDs
-func (rp *ResourcePoolImpl) GetDeviceSpecs(deviceIDs []string) []*pluginapi.DeviceSpec {
-	glog.Infof("GetDeviceSpecs(): for devices: %v", deviceIDs)
-	devSpecs := make([]*pluginapi.DeviceSpec, 0)
-
-	// Add vfio group specific devices
-	for _, id := range deviceIDs {
-		if dev, ok := rp.devicePool[id]; ok {
-			newSpecs := dev.GetDeviceSpecs()
-			for _, ds := range newSpecs {
-				if !rp.DeviceSpecExist(devSpecs, ds) {
-					devSpecs = append(devSpecs, ds)
-				}
+	// Published maps are immutable. Only a probe can replace the current map.
+	next := make(map[string]string, len(rp.devicePool))
+	changed := false
+	for id, dev := range rp.devicePool {
+		health := pluginapi.Healthy
+		_, err := dev.GetDeviceSpecs()
+		if err != nil {
+			health = pluginapi.Unhealthy
+		}
+		next[id] = health
+		if rp.nativeHealth[id] != health {
+			changed = true
+			if err != nil {
+				glog.Warningf("VFIO resource %s device %s is unhealthy: %v", rp.GetResourceName(), id, err)
 			}
 		}
 	}
-	return devSpecs
+	if changed {
+		rp.healthMu.Lock()
+		rp.nativeHealth = next
+		rp.healthMu.Unlock()
+	}
+	return changed
+}
+
+// GetDeviceSpecs returns list of plugin API device specs for a list of device IDs
+func (rp *ResourcePoolImpl) GetDeviceSpecs(deviceIDs []string) ([]*pluginapi.DeviceSpec, error) {
+	glog.Infof("GetDeviceSpecs(): for devices: %v", deviceIDs)
+	devSpecs := make([]*pluginapi.DeviceSpec, 0)
+
+	// Resolve all devices before returning any allocation paths.
+	for _, id := range deviceIDs {
+		dev, ok := rp.devicePool[id]
+		if !ok {
+			return nil, fmt.Errorf("resource %s does not contain device %s", rp.GetResourceName(), id)
+		}
+		newSpecs, err := dev.GetDeviceSpecs()
+		if err != nil {
+			return nil, err
+		}
+		for _, ds := range newSpecs {
+			if !rp.DeviceSpecExist(devSpecs, ds) {
+				devSpecs = append(devSpecs, ds)
+			}
+		}
+	}
+	return devSpecs, nil
 }
 
 // GetEnvs returns a map with two keys.
