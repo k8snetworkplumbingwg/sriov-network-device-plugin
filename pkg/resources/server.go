@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang/glog"
@@ -36,18 +37,23 @@ import (
 type resourceServer struct {
 	pluginapi.UnimplementedDevicePluginServer
 	registerapi.UnimplementedRegistrationServer
-	resourcePool       types.ResourcePool
-	pluginWatch        bool
-	endPoint           string // Socket file
-	sockPath           string // Socket file path
-	resourceNamePrefix string
-	grpcServer         *grpc.Server
-	termSignal         chan bool
-	updateSignal       chan bool
-	stopWatcher        chan bool
-	checkIntervals     int // health check intervals in seconds
-	useCdi             bool
-	cdi                cdiPkg.CDI
+	resourcePool        types.ResourcePool
+	pluginWatch         bool
+	endPoint            string // Socket file
+	sockPath            string // Socket file path
+	resourceNamePrefix  string
+	grpcServer          *grpc.Server
+	termSignal          chan bool
+	updateSignal        chan bool
+	stopWatcher         chan bool
+	checkIntervals      int // health check intervals in seconds
+	useCdi              bool
+	cdi                 cdiPkg.CDI
+	healthCheckMu       sync.RWMutex
+	healthCheckCallback func(map[string]*pluginapi.Device)
+	probeStop           chan struct{}
+	probeStopOnce       sync.Once
+	probeOnce           sync.Once
 }
 
 const (
@@ -77,9 +83,10 @@ func NewResourceServer(prefix, suffix string, pluginWatch, useCdi bool, rp types
 		useCdi:             useCdi,
 		grpcServer:         grpc.NewServer(),
 		termSignal:         make(chan bool, 1),
-		updateSignal:       make(chan bool),
+		updateSignal:       make(chan bool, 1),
 		stopWatcher:        make(chan bool),
 		checkIntervals:     20, // updates every 20 seconds
+		probeStop:          make(chan struct{}),
 		cdi:                cdiPkg.New(),
 	}, nil
 }
@@ -256,6 +263,14 @@ func (rs *resourceServer) Init() error {
 	return nil
 }
 
+// SetHealthCheckCallback sets the callback for device health updates
+func (rs *resourceServer) SetHealthCheckCallback(callback func(map[string]*pluginapi.Device)) error {
+	rs.healthCheckMu.Lock()
+	defer rs.healthCheckMu.Unlock()
+	rs.healthCheckCallback = callback
+	return nil
+}
+
 // gRPC server related
 func (rs *resourceServer) Start() error {
 	resourceName := rs.resourcePool.GetResourceName()
@@ -282,7 +297,7 @@ func (rs *resourceServer) Start() error {
 		}
 	}()
 
-	rs.triggerUpdate()
+	rs.probeOnce.Do(rs.triggerUpdate)
 
 	if !rs.pluginWatch {
 		// Register with Kubelet.
@@ -316,6 +331,7 @@ func (rs *resourceServer) restart() error {
 func (rs *resourceServer) Stop() error {
 	resourceName := rs.resourcePool.GetResourceName()
 	glog.Infof("stopping %s device plugin server...", resourceName)
+	rs.probeStopOnce.Do(func() { close(rs.probeStop) })
 	if rs.grpcServer == nil {
 		return nil
 	}
@@ -370,16 +386,62 @@ func (rs *resourceServer) cleanUp() error {
 	return nil
 }
 
+// healthChanged reports whether any device changed Health between two snapshots.
+// Kubelet must be told when a device becomes healthy or unhealthy.
+func healthChanged(before, after map[string]*pluginapi.Device) bool {
+	if len(before) != len(after) {
+		return true
+	}
+	for id, dev := range after {
+		prev, ok := before[id]
+		if !ok || prev.Health != dev.Health {
+			return true
+		}
+	}
+	return false
+}
+
 func (rs *resourceServer) triggerUpdate() {
 	rp := rs.resourcePool
 	if rs.checkIntervals > 0 {
 		go func() {
 			for {
-				changed := rp.Probe()
-				if changed {
-					rs.updateSignal <- true
+				select {
+				case <-rs.probeStop:
+					return
+				default:
 				}
-				time.Sleep(time.Second * time.Duration(rs.checkIntervals))
+				changed := rp.Probe()
+
+				before := rp.GetDevicesForHealthCheck()
+				// Update device health status and notify health check server
+				if err := rp.UpdateDeviceProbeStatus(); err != nil {
+					glog.Warningf("error updating device probe status: %v", err)
+				}
+				after := rp.GetDevicesForHealthCheck()
+				if healthChanged(before, after) {
+					changed = true
+				}
+
+				// Invoke health check callback if set
+				rs.healthCheckMu.RLock()
+				callback := rs.healthCheckCallback
+				rs.healthCheckMu.RUnlock()
+				if callback != nil {
+					callback(after)
+				}
+
+				if changed {
+					select {
+					case rs.updateSignal <- true:
+					default:
+					}
+				}
+				select {
+				case <-rs.probeStop:
+					return
+				case <-time.After(time.Second * time.Duration(rs.checkIntervals)):
+				}
 			}
 		}()
 	}

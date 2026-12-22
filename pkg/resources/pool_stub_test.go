@@ -66,6 +66,7 @@ var _ = Describe("ResourcePool", func() {
 						"0000:00:00.1": d1,
 						"0000:00:00.2": d2,
 					},
+					nil,
 				)
 				specs := rp.GetDeviceSpecs(devs)
 
@@ -92,6 +93,7 @@ var _ = Describe("ResourcePool", func() {
 						"0000:00:00.1": d1,
 						"0000:00:00.2": d2,
 					},
+					nil,
 				)
 				mounts := rp.GetMounts(devs)
 
@@ -115,6 +117,7 @@ var _ = Describe("ResourcePool", func() {
 					"0000:00:00.1": d1,
 					"0000:00:00.2": d2,
 				},
+				nil,
 			)
 			devices := rp.GetDevices()
 			Expect(devices).To(HaveLen(2))
