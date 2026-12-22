@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -275,6 +276,8 @@ var _ = Describe("Server", func() {
 				Return(map[string]string{"00:00.01": "/dev/fake"}).
 				On("GetDeviceSpecs", []string{"00:00.01"}).
 				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}, nil).
+				On("GetDeviceSpecs", []string{"00:00.02"}).
+				Return(nil, errors.New("unknown device")).
 				On("GetEnvs", "fake.com", []string{"00:00.01"}).
 				Return(map[string]string{"PCIDEVICE_FAKE_COM_FAKE_INFO": "{\"00:00.01\":{\"netdevice\":{\"pci\":\"00:00.01\"}}}"}, nil).
 				On("GetMounts", []string{"00:00.01"}).
@@ -301,7 +304,7 @@ var _ = Describe("Server", func() {
 			1,
 			false,
 		),
-		PEntry("allocating deviceID that does not exist",
+		Entry("allocating deviceID that does not exist",
 			&pluginapi.AllocateRequest{
 				ContainerRequests: []*pluginapi.ContainerAllocateRequest{{DevicesIds: []string{"00:00.02"}}},
 			},
@@ -359,6 +362,8 @@ var _ = Describe("Server", func() {
 				Return(map[string]string{"00:00.01": "/dev/fake"}).
 				On("GetDeviceSpecs", []string{"00:00.01"}).
 				Return([]*pluginapi.DeviceSpec{{ContainerPath: "/dev/fake", HostPath: "/dev/fake", Permissions: "rw"}}, nil).
+				On("GetDeviceSpecs", []string{"00:00.02"}).
+				Return(nil, errors.New("unknown device")).
 				On("GetEnvs", "fake.com", []string{"00:00.01"}).
 				Return(map[string]string{"PCIDEVICE_FAKE_COM_FAKE_INFO": "{\"00:00.01\":{\"netdevice\":{\"pci\":\"00:00.01\"}}}"}, nil).
 				On("GetMounts", []string{"00:00.01"}).
@@ -394,7 +399,7 @@ var _ = Describe("Server", func() {
 			1,
 			false,
 		),
-		PEntry("allocating deviceID that does not exist",
+		Entry("allocating deviceID that does not exist",
 			&pluginapi.AllocateRequest{
 				ContainerRequests: []*pluginapi.ContainerAllocateRequest{{DevicesIds: []string{"00:00.02"}}},
 			},

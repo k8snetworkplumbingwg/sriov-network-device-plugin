@@ -13,6 +13,7 @@ import (
 
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/infoprovider"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types/mocks"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
@@ -41,6 +42,53 @@ func (d *allocationDevice) GetEnvVal() map[string]types.AdditionalInfo {
 	return map[string]types.AdditionalInfo{}
 }
 func (d *allocationDevice) GetMounts() []*pluginapi.Mount { return nil }
+
+var _ = Describe("Default legacy allocation", func() {
+	It("rejects a missing device without returning the valid part of the request", func() {
+		dev := &allocationDevice{id: "0000:01:00.1", specs: []*pluginapi.DeviceSpec{{HostPath: "/dev/vfio/1"}}}
+		pool := NewResourcePool(&types.ResourceConfig{ResourceName: "legacy"}, map[string]types.HostDevice{dev.id: dev})
+		server := mustNewResourceServer("example.com", "test", false, false, pool).(*resourceServer)
+
+		response, err := server.Allocate(context.Background(), allocationRequest(dev.id))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.ContainerResponses[0].Devices).To(Equal(dev.specs))
+
+		response, err = server.Allocate(context.Background(), allocationRequest(dev.id, "unknown"))
+		Expect(err).To(MatchError(ContainSubstring("does not contain device unknown")))
+		Expect(response).To(BeNil())
+	})
+})
+
+var _ = Describe("Native VFIO health", func() {
+	It("skips probing without a configuration", func() {
+		Expect(NewResourcePool(nil, nil).Probe()).To(BeFalse())
+	})
+
+	It("serves the previous snapshot while device inspection is blocked", func() {
+		started := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		dev := &mocks.HostDevice{}
+		dev.On("GetAPIDevice").Return(&pluginapi.Device{ID: "vf"})
+		dev.On("GetDeviceSpecs").Return(nil, nil).Once()
+		dev.On("GetDeviceSpecs").Return(func() ([]*pluginapi.DeviceSpec, error) {
+			close(started)
+			<-release
+			return nil, errors.New("missing cdev")
+		})
+		pool := NewResourcePool(&types.ResourceConfig{VFIOMode: types.VFIOModeIOMMUFD}, map[string]types.HostDevice{"vf": dev})
+		changed := make(chan bool, 1)
+		go func() { changed <- pool.Probe() }()
+		Eventually(started).Should(BeClosed())
+
+		health := make(chan string, 1)
+		go func() { health <- pool.GetDevices()["vf"].Health }()
+		Eventually(health).Should(Receive(Equal(pluginapi.Healthy)))
+		release <- struct{}{}
+		Eventually(changed).Should(Receive(BeTrue()))
+		Expect(pool.GetDevices()["vf"].Health).To(Equal(pluginapi.Unhealthy))
+	})
+})
 
 var _ = Describe("VFIO allocation", func() {
 	var good, other, bad *allocationDevice

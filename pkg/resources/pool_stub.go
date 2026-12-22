@@ -34,18 +34,18 @@ const (
 type ResourcePoolImpl struct {
 	config       *types.ResourceConfig
 	devicePool   map[string]types.HostDevice
+	probeMu      sync.Mutex // Serialize probes without blocking health readers.
 	healthMu     sync.RWMutex
 	nativeHealth map[string]string
 }
 
 var _ types.ResourcePool = &ResourcePoolImpl{}
 
-// NewResourcePool returns an instance of resourcePool
+// NewResourcePool initializes device health. A usable pool requires a non-nil configuration.
 func NewResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice) *ResourcePoolImpl {
 	rp := &ResourcePoolImpl{
-		config:       rc,
-		devicePool:   devicePool,
-		nativeHealth: make(map[string]string),
+		config:     rc,
+		devicePool: devicePool,
 	}
 	rp.Probe()
 	return rp
@@ -75,12 +75,13 @@ func (rp *ResourcePoolImpl) GetResourcePrefix() string {
 // GetDevices returns a map of Kubelet API devices
 func (rp *ResourcePoolImpl) GetDevices() map[string]*pluginapi.Device {
 	rp.healthMu.RLock()
-	defer rp.healthMu.RUnlock()
+	health := rp.nativeHealth
+	rp.healthMu.RUnlock()
 	devices := make(map[string]*pluginapi.Device)
 	for id, dev := range rp.devicePool {
 		snapshot := *dev.GetAPIDevice()
-		if health, ok := rp.nativeHealth[id]; ok {
-			snapshot.Health = health
+		if state, ok := health[id]; ok {
+			snapshot.Health = state
 		}
 		devices[id] = &snapshot
 	}
@@ -89,11 +90,14 @@ func (rp *ResourcePoolImpl) GetDevices() map[string]*pluginapi.Device {
 
 // Probe checks native VFIO access without opening devices or acquiring DMA ownership.
 func (rp *ResourcePoolImpl) Probe() bool {
-	if rp.config.VFIOMode != types.VFIOModeIOMMUFD {
+	if rp.config == nil || rp.config.VFIOMode != types.VFIOModeIOMMUFD {
 		return false
 	}
-	rp.healthMu.Lock()
-	defer rp.healthMu.Unlock()
+	rp.probeMu.Lock()
+	defer rp.probeMu.Unlock()
+
+	// Published maps are immutable. Only a probe can replace the current map.
+	next := make(map[string]string, len(rp.devicePool))
 	changed := false
 	for id, dev := range rp.devicePool {
 		health := pluginapi.Healthy
@@ -101,13 +105,18 @@ func (rp *ResourcePoolImpl) Probe() bool {
 		if err != nil {
 			health = pluginapi.Unhealthy
 		}
+		next[id] = health
 		if rp.nativeHealth[id] != health {
+			changed = true
 			if err != nil {
 				glog.Warningf("VFIO resource %s device %s is unhealthy: %v", rp.GetResourceName(), id, err)
 			}
-			changed = true
-			rp.nativeHealth[id] = health
 		}
+	}
+	if changed {
+		rp.healthMu.Lock()
+		rp.nativeHealth = next
+		rp.healthMu.Unlock()
 	}
 	return changed
 }
