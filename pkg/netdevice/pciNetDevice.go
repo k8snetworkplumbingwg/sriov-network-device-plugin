@@ -46,7 +46,7 @@ func NewPciNetDevice(dev *ghw.PCIDevice,
 		return nil, err
 	}
 
-	infoProviders := rFactory.GetDefaultInfoProvider(dev.Address, driverName)
+	infoProviders := rFactory.GetDefaultInfoProvider(dev.Address, driverName, rc)
 	if rc.AdditionalInfo != nil {
 		infoProviders = append(infoProviders, infoprovider.NewExtraInfoProvider(dev.Address, rc.AdditionalInfo))
 	}

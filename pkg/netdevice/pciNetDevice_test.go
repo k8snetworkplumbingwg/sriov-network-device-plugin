@@ -22,6 +22,7 @@ import (
 	"github.com/jaypipes/pcidb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/stretchr/testify/mock"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
 
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/factory"
@@ -148,8 +149,8 @@ var _ = Describe("PciNetDevice", func() {
 			mockInfo2.On("GetEnvVal").Return(mockEnv2)
 			mockInfo2.On("GetDeviceSpecs").Return(nil, nil)
 			mockInfo2.On("GetMounts").Return(nil)
-			f.On("GetDefaultInfoProvider", pciAddr1, "mlx5_core").Return([]types.DeviceInfoProvider{mockInfo1}).
-				On("GetDefaultInfoProvider", pciAddr2, "mlx5_core").Return([]types.DeviceInfoProvider{mockInfo2}).
+			f.On("GetDefaultInfoProvider", pciAddr1, "mlx5_core", mock.AnythingOfType("*types.ResourceConfig")).Return([]types.DeviceInfoProvider{mockInfo1}).
+				On("GetDefaultInfoProvider", pciAddr2, "mlx5_core", mock.AnythingOfType("*types.ResourceConfig")).Return([]types.DeviceInfoProvider{mockInfo2}).
 				On("GetRdmaSpec", types.NetDeviceType, pciAddr1).Return(rdma1).
 				On("GetRdmaSpec", types.NetDeviceType, pciAddr2).Return(rdma2)
 
@@ -420,8 +421,8 @@ var _ = Describe("PciNetDevice", func() {
 			f := &mocks.ResourceFactory{}
 			f.On("GetVdpaDevice", "0000:00:00.1").Return(fakeVdpaVhost).
 				On("GetVdpaDevice", "0000:00:00.2").Return(fakeVdpaVirtio).
-				On("GetDefaultInfoProvider", "0000:00:00.1", "mlx5_core").Return([]types.DeviceInfoProvider{defaultInfo1}).
-				On("GetDefaultInfoProvider", "0000:00:00.2", "ifcvf").Return([]types.DeviceInfoProvider{defaultInfo2})
+				On("GetDefaultInfoProvider", "0000:00:00.1", "mlx5_core", mock.AnythingOfType("*types.ResourceConfig")).Return([]types.DeviceInfoProvider{defaultInfo1}).
+				On("GetDefaultInfoProvider", "0000:00:00.2", "ifcvf", mock.AnythingOfType("*types.ResourceConfig")).Return([]types.DeviceInfoProvider{defaultInfo2})
 
 			in1 := newPciDeviceFn("0000:00:00.1")
 			in2 := newPciDeviceFn("0000:00:00.2")

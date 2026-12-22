@@ -67,13 +67,13 @@ func (rf *resourceFactory) GetResourceServer(rp types.ResourcePool) (types.Resou
 	return nil, fmt.Errorf("factory: unable to get resource pool object")
 }
 
-// GetDefaultInfoProvider returns an instance of DeviceInfoProvider using name as string
-func (rf *resourceFactory) GetDefaultInfoProvider(pciAddr, name string) []types.DeviceInfoProvider {
+// GetDefaultInfoProvider selects providers for the driver and the pool's validated VFIO mode.
+func (rf *resourceFactory) GetDefaultInfoProvider(pciAddr, driver string, rc *types.ResourceConfig) []types.DeviceInfoProvider {
 	deviceInfoProvidersList := []types.DeviceInfoProvider{infoprovider.NewGenericInfoProvider(pciAddr)}
 
-	switch name {
-	case "vfio-pci":
-		deviceInfoProvidersList = append(deviceInfoProvidersList, infoprovider.NewVfioInfoProvider(pciAddr))
+	switch driver {
+	case types.VFIOPCIDriver:
+		deviceInfoProvidersList = append(deviceInfoProvidersList, infoprovider.NewVfioInfoProviderWithConfig(pciAddr, rc))
 	case "uio", "igb_uio":
 		deviceInfoProvidersList = append(deviceInfoProvidersList, infoprovider.NewUioInfoProvider(pciAddr))
 	}

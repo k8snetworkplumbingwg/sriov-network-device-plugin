@@ -202,8 +202,8 @@ var _ = Describe("HostDevice", func() {
 		mockInfo2.On("GetEnvVal").Return(mockEnv2)
 		mockInfo2.On("GetDeviceSpecs").Return(mockSpec2, nil)
 		mockInfo2.On("GetMounts").Return(nil)
-		f.On("GetDefaultInfoProvider", pciAddr1, "mlx5_core").Return([]types.DeviceInfoProvider{mockInfo1}).
-			On("GetDefaultInfoProvider", pciAddr2, "mlx5_core").Return([]types.DeviceInfoProvider{mockInfo2})
+		f.On("GetDefaultInfoProvider", pciAddr1, "mlx5_core", rc).Return([]types.DeviceInfoProvider{mockInfo1}).
+			On("GetDefaultInfoProvider", pciAddr2, "mlx5_core", rc).Return([]types.DeviceInfoProvider{mockInfo2})
 
 		in1 := newPciDeviceFn(pciAddr1)
 		in2 := newPciDeviceFn(pciAddr2)

@@ -32,17 +32,17 @@ func (_m *MockResourceFactory) FilterBySelector(_a0 string, _a1 []string, _a2 []
 	return r0
 }
 
-// GetDefaultInfoProvider provides a mock function with given fields: _a0, _a1
-func (_m *MockResourceFactory) GetDefaultInfoProvider(_a0 string, _a1 string) []types.DeviceInfoProvider {
-	ret := _m.Called(_a0, _a1)
+// GetDefaultInfoProvider provides a mock function with given fields: _a0, _a1, _a2
+func (_m *MockResourceFactory) GetDefaultInfoProvider(_a0 string, _a1 string, _a2 *types.ResourceConfig) []types.DeviceInfoProvider {
+	ret := _m.Called(_a0, _a1, _a2)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetDefaultInfoProvider")
 	}
 
 	var r0 []types.DeviceInfoProvider
-	if rf, ok := ret.Get(0).(func(string, string) []types.DeviceInfoProvider); ok {
-		r0 = rf(_a0, _a1)
+	if rf, ok := ret.Get(0).(func(string, string, *types.ResourceConfig) []types.DeviceInfoProvider); ok {
+		r0 = rf(_a0, _a1, _a2)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]types.DeviceInfoProvider)

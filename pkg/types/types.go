@@ -175,7 +175,7 @@ type ResourceServer interface {
 // ResourceFactory is an interface to get instances of ResourcePool and ResourceServer
 type ResourceFactory interface {
 	GetResourceServer(ResourcePool) (ResourceServer, error)
-	GetDefaultInfoProvider(string, string) []DeviceInfoProvider
+	GetDefaultInfoProvider(string, string, *ResourceConfig) []DeviceInfoProvider
 	GetSelector(string, []string) (DeviceSelector, error)
 	GetResourcePool(rc *ResourceConfig, deviceList []HostDevice) (ResourcePool, error)
 	GetRdmaSpec(DeviceType, string) RdmaSpec

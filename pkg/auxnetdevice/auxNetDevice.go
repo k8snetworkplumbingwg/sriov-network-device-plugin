@@ -45,7 +45,7 @@ func NewAuxNetDevice(dev *ghw.PCIDevice, deviceID string, rFactory types.Resourc
 		return nil, err
 	}
 
-	infoProviders := rFactory.GetDefaultInfoProvider(deviceID, driverName)
+	infoProviders := rFactory.GetDefaultInfoProvider(deviceID, driverName, rc)
 	if rc.AdditionalInfo != nil {
 		infoProviders = append(infoProviders, infoprovider.NewExtraInfoProvider(dev.Address, rc.AdditionalInfo))
 	}

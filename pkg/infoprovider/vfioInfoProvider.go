@@ -65,16 +65,14 @@ func (rp *vfioInfoProvider) GetDeviceSpecs() ([]*pluginapi.DeviceSpec, error) {
 
 func (rp *vfioInfoProvider) GetEnvVal() types.AdditionalInfo {
 	if rp.mode == types.VFIOModeIOMMUFD {
-		envs := types.AdditionalInfo{"mode": types.VFIOModeIOMMUFD}
-		// Initialize on a metadata-first call. Retain the resolved identity on
-		// failure; Allocate validates access before it obtains this metadata.
-		_, _ = rp.GetDeviceSpecs()
+		// The initial probe and Allocate validate the mapping before use.
 		rp.mu.Lock()
+		defer rp.mu.Unlock()
+		envs := types.AdditionalInfo{"mode": types.VFIOModeIOMMUFD}
 		if rp.cdevPath != "" {
 			envs["cdev-mount"] = rp.cdevPath
+			envs["iommu-mount"] = iommuControl
 		}
-		rp.mu.Unlock()
-		envs["iommu-mount"] = iommuControl
 		return envs
 	}
 	envs := types.AdditionalInfo{"mount": legacyVFIOControl}

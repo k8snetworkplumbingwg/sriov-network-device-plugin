@@ -15,9 +15,11 @@ import (
 	"golang.org/x/sys/unix"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
 
-	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/devices"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/accelerator"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/factory"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/infoprovider"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/netdevice"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/resources"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
@@ -61,23 +63,45 @@ var _ = Describe("Native VFIO provider", func() {
 	})
 
 	It("supplies the cdev and control node without legacy nodes", func() {
-		// Metadata-first calls must use the same identity as allocation.
+		Expect(provider.GetEnvVal()).To(Equal(types.AdditionalInfo{"mode": "iommufd"}))
+		specs, err := provider.GetDeviceSpecs()
+		Expect(err).NotTo(HaveOccurred())
 		Expect(provider.GetEnvVal()).To(Equal(types.AdditionalInfo{
 			"mode": "iommufd", "cdev-mount": "/dev/vfio/devices/vfio2", "iommu-mount": "/dev/iommu",
 		}))
-		specs, err := provider.GetDeviceSpecs()
-		Expect(err).NotTo(HaveOccurred())
 		Expect(specs).To(ConsistOf(
 			&pluginapi.DeviceSpec{HostPath: "/dev/vfio/devices/vfio2", ContainerPath: "/dev/vfio/devices/vfio2", Permissions: "rw"},
 			&pluginapi.DeviceSpec{HostPath: "/dev/iommu", ContainerPath: "/dev/iommu", Permissions: "rw"},
 		))
-		pci := &ghw.PCIDevice{Address: "0000:af:02.0", Vendor: &pcidb.Vendor{ID: "15b3"}, Product: &pcidb.Product{ID: "101e"}}
-		host, err := devices.NewHostDeviceImpl(pci, pci.Address, factory.NewResourceFactory("example.com", "test", false, false), rc, nil)
-		Expect(err).NotTo(HaveOccurred())
-		fromHost, err := host.GetDeviceSpecs()
-		Expect(err).NotTo(HaveOccurred())
-		Expect(fromHost).To(ConsistOf(specs))
 	})
+
+	DescribeTable("initializes native metadata during the first pool probe", func(deviceType types.DeviceType) {
+		pci := &ghw.PCIDevice{Address: "0000:af:02.0", Vendor: &pcidb.Vendor{ID: "15b3"}, Product: &pcidb.Product{ID: "101e"}}
+		rf := factory.NewResourceFactory("example.com", "test", false, false)
+		var host types.HostDevice
+		var err error
+		if deviceType == types.AcceleratorType {
+			rc.DeviceType = deviceType
+			rc.SelectorObjs = []interface{}{&types.AccelDeviceSelectors{
+				DeviceSelectors:           types.DeviceSelectors{Drivers: []string{"vfio-pci"}},
+				GenericPciDeviceSelectors: types.GenericPciDeviceSelectors{VFIOMode: "iommufd"},
+			}}
+			Expect(rc.ValidateVFIOConfig()).To(Succeed())
+			host, err = accelerator.NewAccelDevice(pci, rf, rc)
+		} else {
+			host, err = netdevice.NewPciNetDevice(pci, rf, rc, 0)
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(host.GetEnvVal()["vfio"]).NotTo(HaveKey("cdev-mount"))
+		pool := resources.NewResourcePool(rc, map[string]types.HostDevice{pci.Address: host})
+		Expect(pool.GetDevices()[pci.Address].Health).To(Equal(pluginapi.Healthy))
+		Expect(host.GetEnvVal()["vfio"]).To(Equal(types.AdditionalInfo{
+			"mode": "iommufd", "cdev-mount": "/dev/vfio/devices/vfio2", "iommu-mount": "/dev/iommu",
+		}))
+	},
+		Entry("PCI network", types.NetDeviceType),
+		Entry("accelerator", types.AcceleratorType),
+	)
 
 	DescribeTable("rejects missing or mismatched access without falling back",
 		func(path, replacement string) {
