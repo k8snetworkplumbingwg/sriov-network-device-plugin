@@ -35,20 +35,23 @@ const (
 
 // cliParams presents CLI parameters for SR-IOV Network Device Plugin
 type cliParams struct {
-	configFile     string
-	resourcePrefix string
-	useCdi         bool
+	configFile      string
+	resourcePrefix  string
+	useCdi          bool
+	enableReadyFile bool
+	checkReady      bool
 }
 
 // resourceManager manages resources for SR-IOV Network Device Plugin binaries
 type resourceManager struct {
 	cliParams
-	pluginWatchMode bool
-	rFactory        types.ResourceFactory
-	configList      []*types.ResourceConfig
-	resourceServers []types.ResourceServer
-	deviceProviders map[types.DeviceType]types.DeviceProvider
-	cdi             cdiPkg.CDI
+	pluginWatchMode  bool
+	rFactory         types.ResourceFactory
+	configList       []*types.ResourceConfig
+	resourceServers  []types.ResourceServer
+	deviceProviders  map[types.DeviceType]types.DeviceProvider
+	cdi              cdiPkg.CDI
+	readinessTracker *readinessTracker
 }
 
 // newResourceManager initiates a new instance of resourceManager
@@ -156,6 +159,15 @@ func (rm *resourceManager) initServers() error {
 		}
 		glog.Infof("New resource server is created for %s ResourcePool", rc.ResourceName)
 		rm.resourceServers = append(rm.resourceServers, s)
+	}
+	rm.readinessTracker = newReadinessTracker(readyFilePath, rm.cliParams.enableReadyFile, len(rm.resourceServers))
+	for i, s := range rm.resourceServers {
+		if notifier, ok := s.(readinessNotifier); ok {
+			idx := i
+			notifier.SetReadyCallback(func(ready bool) {
+				rm.readinessTracker.SetReady(idx, ready)
+			})
+		}
 	}
 	return nil
 }
