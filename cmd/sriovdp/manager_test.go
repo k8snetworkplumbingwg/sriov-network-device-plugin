@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
+	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
 
 	CDImocks "github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/cdi/mocks"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/factory"
@@ -413,6 +414,7 @@ var _ = Describe("Resource manager", func() {
 				Context("when server is properly initialized", func() {
 					mockedServer := &mocks.ResourceServer{}
 					mockedServer.On("Init").Return(nil)
+					mockedServer.On("SetHealthCheckCallback", mock.Anything).Return(nil)
 
 					dev := &mocks.PciDevice{}
 					devs := []types.HostDevice{dev}
@@ -432,16 +434,19 @@ var _ = Describe("Resource manager", func() {
 						On("GetResourceServer", rp).Return(mockedServer, nil)
 					dev.On("GetDeviceID").Return("0000:01:10.0")
 					dp.On("GetDevices", rc, 0).Return(devs)
-					rm := &resourceManager{
-						rFactory:   mockedRf,
-						configList: []*types.ResourceConfig{rc},
-						deviceProviders: map[types.DeviceType]types.DeviceProvider{
-							types.NetDeviceType: dp,
-						},
-						resourceServers: []types.ResourceServer{},
-					}
-
-					err := rm.initServers()
+					var rm *resourceManager
+					var err error
+					BeforeEach(func() {
+						rm = &resourceManager{
+							rFactory:   mockedRf,
+							configList: []*types.ResourceConfig{rc},
+							deviceProviders: map[types.DeviceType]types.DeviceProvider{
+								types.NetDeviceType: dp,
+							},
+							resourceServers: []types.ResourceServer{},
+						}
+						err = rm.initServers()
+					})
 
 					It("should not return an error", func() {
 						Expect(err).NotTo(HaveOccurred())
@@ -586,12 +591,16 @@ var _ = Describe("Resource manager", func() {
 			rs := &mocks.ResourceServer{}
 			rs.On("Start").Return(nil).On("Watch").Return()
 
-			rm := resourceManager{
-				resourceServers: []types.ResourceServer{rs, rs, rs},
-				pluginWatchMode: false,
-			}
-
-			err := rm.startAllServers()
+			var rm resourceManager
+			var err error
+			BeforeEach(func() {
+				rm = resourceManager{
+					resourceServers:   []types.ResourceServer{rs, rs, rs},
+					pluginWatchMode:   false,
+					healthCheckServer: &fakeHealthCheckServer{},
+				}
+				err = rm.startAllServers()
+			})
 			It("shouldn't fail", func() {
 				Expect(err).NotTo(HaveOccurred())
 			})
@@ -600,12 +609,16 @@ var _ = Describe("Resource manager", func() {
 			rs := &mocks.ResourceServer{}
 			rs.On("Start").Return(fmt.Errorf("failed"))
 
-			rm := resourceManager{
-				resourceServers: []types.ResourceServer{rs},
-				pluginWatchMode: false,
-			}
-
-			err := rm.startAllServers()
+			var rm resourceManager
+			var err error
+			BeforeEach(func() {
+				rm = resourceManager{
+					resourceServers:   []types.ResourceServer{rs},
+					pluginWatchMode:   false,
+					healthCheckServer: &fakeHealthCheckServer{},
+				}
+				err = rm.startAllServers()
+			})
 			It("should fail", func() {
 				Expect(err).To(HaveOccurred())
 			})
@@ -616,11 +629,15 @@ var _ = Describe("Resource manager", func() {
 			rs := &mocks.ResourceServer{}
 			rs.On("Stop").Return(nil)
 
-			rm := resourceManager{
-				resourceServers: []types.ResourceServer{rs, rs, rs},
-			}
-
-			err := rm.stopAllServers()
+			var rm resourceManager
+			var err error
+			BeforeEach(func() {
+				rm = resourceManager{
+					resourceServers:   []types.ResourceServer{rs, rs, rs},
+					healthCheckServer: &fakeHealthCheckServer{},
+				}
+				err = rm.stopAllServers()
+			})
 			It("shouldn't fail", func() {
 				Expect(err).NotTo(HaveOccurred())
 			})
@@ -629,11 +646,15 @@ var _ = Describe("Resource manager", func() {
 			rs := &mocks.ResourceServer{}
 			rs.On("Stop").Return(fmt.Errorf("failed"))
 
-			rm := resourceManager{
-				resourceServers: []types.ResourceServer{rs},
-			}
-
-			err := rm.stopAllServers()
+			var rm resourceManager
+			var err error
+			BeforeEach(func() {
+				rm = resourceManager{
+					resourceServers:   []types.ResourceServer{rs},
+					healthCheckServer: &fakeHealthCheckServer{},
+				}
+				err = rm.stopAllServers()
+			})
 			It("should fail", func() {
 				Expect(err).To(HaveOccurred())
 			})
@@ -659,3 +680,14 @@ var _ = Describe("Resource manager", func() {
 		})
 	})
 })
+
+// fakeHealthCheckServer records calls without opening a socket
+type fakeHealthCheckServer struct{}
+
+func (f *fakeHealthCheckServer) Start() error { return nil }
+
+func (f *fakeHealthCheckServer) Stop() error { return nil }
+
+func (f *fakeHealthCheckServer) UpdateDeviceStatus(int, map[string]*pluginapi.Device) {}
+
+func (f *fakeHealthCheckServer) SetExpectedServers(int) {}

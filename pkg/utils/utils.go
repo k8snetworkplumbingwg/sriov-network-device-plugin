@@ -411,6 +411,22 @@ func GetDriverName(pciAddr string) (string, error) {
 	return filepath.Base(driverInfo), nil
 }
 
+// IsPciDeviceBound returns true when the PCI device exists and has a driver bound to it
+func IsPciDeviceBound(pciAddr string) bool {
+	if _, err := os.Stat(filepath.Join(sysBusPci, pciAddr)); err != nil {
+		return false
+	}
+	_, err := GetDriverName(pciAddr)
+	return err == nil
+}
+
+// IsAuxDeviceBound returns true when the auxiliary device exists and has a driver bound to it
+func IsAuxDeviceBound(auxDevName string) bool {
+	driverLink := filepath.Join(sysBusAux, auxDevName, "driver")
+	_, err := os.Readlink(driverLink)
+	return err == nil
+}
+
 // GetAcpiIndex returns the ACPI index attached to a pci device from its pci address
 func GetAcpiIndex(pciAddr string) (string, error) {
 	acpiIndexLink := filepath.Join(sysBusPci, pciAddr, "acpi_index")

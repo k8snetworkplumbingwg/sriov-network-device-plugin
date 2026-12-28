@@ -381,6 +381,50 @@ var _ = Describe("In the utils package", func() {
 		),
 	)
 
+	DescribeTable("checking whether PCI device is bound",
+		func(fs *FakeFilesystem, device string, expected bool) {
+			defer fs.Use()()
+			Expect(IsPciDeviceBound(device)).To(Equal(expected))
+		},
+		Entry("device directory doesn't exist",
+			&FakeFilesystem{},
+			"0000:01:10.0", false,
+		),
+		Entry("device exists without a driver",
+			&FakeFilesystem{Dirs: []string{"sys/bus/pci/devices/0000:01:10.0/"}},
+			"0000:01:10.0", false,
+		),
+		Entry("device exists with a driver bound",
+			&FakeFilesystem{
+				Dirs:     []string{"sys/bus/pci/devices/0000:01:10.0/", "sys/bus/pci/drivers/fake"},
+				Symlinks: map[string]string{"sys/bus/pci/devices/0000:01:10.0/driver": "../../../../bus/pci/drivers/fake"},
+			},
+			"0000:01:10.0", true,
+		),
+	)
+
+	DescribeTable("checking whether auxiliary device is bound",
+		func(fs *FakeFilesystem, device string, expected bool) {
+			defer fs.Use()()
+			Expect(IsAuxDeviceBound(device)).To(Equal(expected))
+		},
+		Entry("device directory doesn't exist",
+			&FakeFilesystem{},
+			"mlx5_core.sf.1", false,
+		),
+		Entry("device exists without a driver",
+			&FakeFilesystem{Dirs: []string{"sys/bus/auxiliary/devices/mlx5_core.sf.1/"}},
+			"mlx5_core.sf.1", false,
+		),
+		Entry("device exists with a driver bound",
+			&FakeFilesystem{
+				Dirs:     []string{"sys/bus/auxiliary/devices/mlx5_core.sf.1/", "sys/bus/auxiliary/drivers/mlx5_core.sf"},
+				Symlinks: map[string]string{"sys/bus/auxiliary/devices/mlx5_core.sf.1/driver": "../../../../bus/auxiliary/drivers/mlx5_core.sf"},
+			},
+			"mlx5_core.sf.1", true,
+		),
+	)
+
 	DescribeTable("getting interface names",
 		func(fs *FakeFilesystem, device string, expected []string, shouldFail bool) {
 			defer fs.Use()()

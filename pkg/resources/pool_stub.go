@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/golang/glog"
 	pluginapi "k8s.io/kubelet/pkg/apis/deviceplugin/v1beta1"
@@ -33,15 +34,24 @@ const (
 type ResourcePoolImpl struct {
 	config     *types.ResourceConfig
 	devicePool map[string]types.HostDevice
+	// healthMu guards Health fields of the API devices in devicePool
+	healthMu sync.RWMutex
+	// probe reports whether a device is healthy; subclasses supply their own
+	probe func(deviceID string) bool
 }
 
 var _ types.ResourcePool = &ResourcePoolImpl{}
 
 // NewResourcePool returns an instance of resourcePool
-func NewResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice) *ResourcePoolImpl {
+func NewResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice,
+	probe func(deviceID string) bool) *ResourcePoolImpl {
+	if probe == nil {
+		probe = func(string) bool { return true }
+	}
 	return &ResourcePoolImpl{
 		config:     rc,
 		devicePool: devicePool,
+		probe:      probe,
 	}
 }
 
@@ -66,13 +76,30 @@ func (rp *ResourcePoolImpl) GetResourcePrefix() string {
 	return rp.config.ResourcePrefix
 }
 
-// GetDevices returns a map of Kubelet API devices
+// GetDevices returns a snapshot of Kubelet API devices.
+// Copies are returned so callers never read Health while a probe writes it.
 func (rp *ResourcePoolImpl) GetDevices() map[string]*pluginapi.Device {
+	rp.healthMu.RLock()
+	defer rp.healthMu.RUnlock()
 	devices := make(map[string]*pluginapi.Device)
 	for id, dev := range rp.devicePool {
-		devices[id] = dev.GetAPIDevice()
+		if dev == nil {
+			continue
+		}
+		if apiDev := dev.GetAPIDevice(); apiDev != nil {
+			devices[id] = copyAPIDevice(apiDev)
+		}
 	}
 	return devices
+}
+
+// copyAPIDevice returns a shallow copy with the fields the kubelet reads
+func copyAPIDevice(apiDev *pluginapi.Device) *pluginapi.Device {
+	return &pluginapi.Device{
+		ID:       apiDev.ID,
+		Health:   apiDev.Health,
+		Topology: apiDev.Topology,
+	}
 }
 
 // Probe - does device healthcheck. Not implemented
@@ -88,7 +115,7 @@ func (rp *ResourcePoolImpl) GetDeviceSpecs(deviceIDs []string) []*pluginapi.Devi
 
 	// Add vfio group specific devices
 	for _, id := range deviceIDs {
-		if dev, ok := rp.devicePool[id]; ok {
+		if dev, ok := rp.devicePool[id]; ok && dev != nil {
 			newSpecs := dev.GetDeviceSpecs()
 			for _, ds := range newSpecs {
 				if !rp.DeviceSpecExist(devSpecs, ds) {
@@ -110,7 +137,7 @@ func (rp *ResourcePoolImpl) GetEnvs(prefix string, deviceIDs []string) (map[stri
 	IDList := []string{}
 	// Consolidates all ExtraEnvVariables
 	for _, id := range deviceIDs {
-		if dev, ok := rp.devicePool[id]; ok {
+		if dev, ok := rp.devicePool[id]; ok && dev != nil {
 			envs := dev.GetEnvVal()
 			devInfos[id] = envs
 			IDList = append(IDList, id)
@@ -142,7 +169,7 @@ func (rp *ResourcePoolImpl) GetMounts(deviceIDs []string) []*pluginapi.Mount {
 	devMounts := make([]*pluginapi.Mount, 0)
 
 	for _, id := range deviceIDs {
-		if dev, ok := rp.devicePool[id]; ok {
+		if dev, ok := rp.devicePool[id]; ok && dev != nil {
 			mnt := dev.GetMounts()
 			devMounts = append(devMounts, mnt...)
 		}
@@ -180,4 +207,41 @@ func (rp *ResourcePoolImpl) CleanDeviceInfoFile(resourceNamePrefix string) error
 // GetCDIName returns device kind for CDI spec
 func (rp *ResourcePoolImpl) GetCDIName() string {
 	return poolType
+}
+
+// UpdateDeviceProbeStatus updates device health based on availability checks
+func (rp *ResourcePoolImpl) UpdateDeviceProbeStatus() error {
+	rp.healthMu.Lock()
+	defer rp.healthMu.Unlock()
+	for deviceID, dev := range rp.devicePool {
+		if dev == nil {
+			continue
+		}
+		apiDev := dev.GetAPIDevice()
+		if apiDev == nil {
+			continue
+		}
+		if !rp.probe(deviceID) {
+			apiDev.Health = pluginapi.Unhealthy
+		} else {
+			apiDev.Health = pluginapi.Healthy
+		}
+	}
+	return nil
+}
+
+// GetDevicesForHealthCheck returns a copy of devices for health check purposes
+func (rp *ResourcePoolImpl) GetDevicesForHealthCheck() map[string]*pluginapi.Device {
+	rp.healthMu.RLock()
+	defer rp.healthMu.RUnlock()
+	devices := make(map[string]*pluginapi.Device)
+	for id, dev := range rp.devicePool {
+		if dev == nil {
+			continue
+		}
+		if apiDev := dev.GetAPIDevice(); apiDev != nil {
+			devices[id] = copyAPIDevice(apiDev)
+		}
+	}
+	return devices
 }

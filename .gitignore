@@ -92,3 +92,6 @@ $RECYCLE.BIN/
 
 
 # End of https://www.gitignore.io/api/go,macos,linux,windows,visualstudiocode
+
+# Local build output at the repo root (go build ./cmd/sriovdp)
+/sriovdp

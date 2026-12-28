@@ -23,10 +23,12 @@ import (
 
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/resources"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
 const (
-	auxPoolType = "net-sf"
+	auxPoolType           = "net-sf"
+	deviceHealthVerbosity = 4
 )
 
 type auxNetResourcePool struct {
@@ -37,10 +39,9 @@ var _ types.ResourcePool = &auxNetResourcePool{}
 
 // NewAuxNetResourcePool returns an instance of resourcePool
 func NewAuxNetResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice) types.ResourcePool {
-	rp := resources.NewResourcePool(rc, devicePool)
-	return &auxNetResourcePool{
-		ResourcePoolImpl: rp,
-	}
+	anp := &auxNetResourcePool{}
+	anp.ResourcePoolImpl = resources.NewResourcePool(rc, devicePool, anp.isDeviceHealthy)
+	return anp
 }
 
 // Overrides GetDeviceSpecs
@@ -68,4 +69,13 @@ func (ap *auxNetResourcePool) GetDeviceSpecs(deviceIDs []string) []*pluginapi.De
 // GetCDIKind returns device kind for CDI spec
 func (ap *auxNetResourcePool) GetCDIName() string {
 	return auxPoolType
+}
+
+// isDeviceHealthy checks that an auxiliary device has a driver bound
+func (ap *auxNetResourcePool) isDeviceHealthy(deviceID string) bool {
+	if !utils.IsAuxDeviceBound(deviceID) {
+		glog.V(deviceHealthVerbosity).Infof("Auxiliary device %s is missing or has no driver bound", deviceID)
+		return false
+	}
+	return true
 }

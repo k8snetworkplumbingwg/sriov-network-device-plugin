@@ -20,10 +20,12 @@ import (
 
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/resources"
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/types"
+	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
 const (
-	accelPoolType = "net-accel"
+	accelPoolType         = "net-accel"
+	deviceHealthVerbosity = 4
 )
 
 type accelResourcePool struct {
@@ -34,10 +36,9 @@ var _ types.ResourcePool = &accelResourcePool{}
 
 // NewAccelResourcePool returns an instance of resourcePool
 func NewAccelResourcePool(rc *types.ResourceConfig, devicePool map[string]types.HostDevice) types.ResourcePool {
-	rp := resources.NewResourcePool(rc, devicePool)
-	return &accelResourcePool{
-		ResourcePoolImpl: rp,
-	}
+	arp := &accelResourcePool{}
+	arp.ResourcePoolImpl = resources.NewResourcePool(rc, devicePool, arp.isDeviceHealthy)
+	return arp
 }
 
 // Overrides GetDeviceSpecs
@@ -64,4 +65,17 @@ func (rp *accelResourcePool) GetDeviceSpecs(deviceIDs []string) []*pluginapi.Dev
 // GetCDIKind returns device kind for CDI spec
 func (rp *accelResourcePool) GetCDIName() string {
 	return accelPoolType
+}
+
+// isDeviceHealthy checks that an accelerator device exists and has a driver bound.
+// Link state is reported to the log only and does not change health.
+func (rp *accelResourcePool) isDeviceHealthy(deviceID string) bool {
+	if !utils.IsPciDeviceBound(deviceID) {
+		glog.V(deviceHealthVerbosity).Infof("Device %s is missing or has no driver bound", deviceID)
+		return false
+	}
+	if !utils.IsNetlinkStatusUp(deviceID) {
+		glog.V(deviceHealthVerbosity).Infof("Device %s link is down; still reported healthy", deviceID)
+	}
+	return true
 }

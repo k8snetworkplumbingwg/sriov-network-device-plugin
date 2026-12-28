@@ -27,6 +27,10 @@ import (
 	"github.com/k8snetworkplumbingwg/sriov-network-device-plugin/pkg/utils"
 )
 
+const (
+	deviceHealthVerbosity = 4
+)
+
 type netResourcePool struct {
 	*resources.ResourcePoolImpl
 	nadutils types.NadUtils
@@ -37,11 +41,9 @@ var _ types.ResourcePool = &netResourcePool{}
 // NewNetResourcePool returns an instance of resourcePool
 func NewNetResourcePool(nadutils types.NadUtils, rc *types.ResourceConfig,
 	devicePool map[string]types.HostDevice) types.ResourcePool {
-	rp := resources.NewResourcePool(rc, devicePool)
-	return &netResourcePool{
-		ResourcePoolImpl: rp,
-		nadutils:         nadutils,
-	}
+	nrp := &netResourcePool{nadutils: nadutils}
+	nrp.ResourcePoolImpl = resources.NewResourcePool(rc, devicePool, nrp.isDeviceHealthy)
+	return nrp
 }
 
 // Overrides GetDeviceSpecs
@@ -153,4 +155,17 @@ func (rp *netResourcePool) CleanDeviceInfoFile(resourceNamePrefix string) error 
 		return fmt.Errorf("%s", strings.Join(errors, ","))
 	}
 	return nil
+}
+
+// isDeviceHealthy checks that a network device exists and has a driver bound.
+// Link state is reported to the log only and does not change health.
+func (rp *netResourcePool) isDeviceHealthy(deviceID string) bool {
+	if !utils.IsPciDeviceBound(deviceID) {
+		glog.V(deviceHealthVerbosity).Infof("Device %s is missing or has no driver bound", deviceID)
+		return false
+	}
+	if !utils.IsNetlinkStatusUp(deviceID) {
+		glog.V(deviceHealthVerbosity).Infof("Device %s link is down; still reported healthy", deviceID)
+	}
+	return true
 }
